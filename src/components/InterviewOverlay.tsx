@@ -284,10 +284,10 @@ export function InterviewOverlay() {
       setProcessing(false);
       setQuestion(transcribedText);
       askAI(transcribedText);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Transcription error:", err);
       setProcessing(false);
-      setErrorMsg("Failed to transcribe audio.");
+      setErrorMsg(err?.message ? `Transcription failed: ${err.message}` : "Failed to transcribe audio.");
     }
   };
 

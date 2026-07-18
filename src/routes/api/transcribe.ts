@@ -18,8 +18,9 @@ export const Route = createFileRoute("/api/transcribe")({
           let apiKey = clientGroqKey;
           
           if (!apiKey) {
-            // Using the personal Vercel key -> must verify APP_SECRET
-            if (process.env.APP_SECRET && clientAppSecret !== process.env.APP_SECRET) {
+            // Allow website (no secret) and private exe (correct secret) through.
+            // Only reject if X-App-Secret is provided but doesn't match (spoofing attempt).
+            if (clientAppSecret && process.env.APP_SECRET && clientAppSecret !== process.env.APP_SECRET) {
               return new Response("Unauthorized. Invalid APP_SECRET.", { status: 401 });
             }
             apiKey = process.env.GROQ_API_KEY;

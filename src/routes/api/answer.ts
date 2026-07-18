@@ -74,8 +74,9 @@ export const Route = createFileRoute("/api/answer")({
         let key = clientGroqKey;
         
         if (!key) {
-          // If no BYOK is provided, verify APP_SECRET and apply rate limit
-          if (process.env.APP_SECRET && clientAppSecret !== process.env.APP_SECRET) {
+          // Allow website (no secret) and private exe (correct secret) through.
+          // Only reject if X-App-Secret is provided but doesn't match (spoofing attempt).
+          if (clientAppSecret && process.env.APP_SECRET && clientAppSecret !== process.env.APP_SECRET) {
             return new Response("Unauthorized. Invalid APP_SECRET.", { status: 401 });
           }
           

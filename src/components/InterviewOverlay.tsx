@@ -21,17 +21,18 @@ declare global {
   }
 }
 
-// IS_PUBLIC_BUILD logic:
-// - VITE_PUBLIC_BUILD=true at build time → public (explicit)
-// - Plain browser (no window.copilot) → public (BYOK, no secret available)
-// - Electron public build (window.copilot.isPublic() = true) → public
-// - Electron private build (window.copilot exists, isPublic() = false) → private
+// IS_PUBLIC_BUILD is ONLY true for the Electron Public .exe build.
+// - Electron Public build (window.copilot.isPublic() = true) → BYOK (user enters their own key)
+// - Electron Private build (window.copilot exists, isPublic() = false) → uses server key
+// - Browser / Vercel website (no window.copilot) → uses server key
 const IS_PUBLIC_BUILD =
   import.meta.env.VITE_PUBLIC_BUILD === "true" ||
-  (typeof window !== "undefined" && (
-    !window.copilot ||
-    (typeof window.copilot.isPublic === "function" && window.copilot.isPublic())
-  ));
+  (
+    typeof window !== "undefined" &&
+    window.copilot != null &&
+    typeof window.copilot.isPublic === "function" &&
+    window.copilot.isPublic()
+  );
 const APP_SECRET = import.meta.env.VITE_APP_SECRET || "";
 
 export function InterviewOverlay() {
@@ -52,11 +53,6 @@ export function InterviewOverlay() {
   const [clickThrough, setClickThrough] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [customKey, setCustomKey] = useState("");
-  // Private build — BYOK setup
-  const [privateKey, setPrivateKey] = useState("");
-  const [privateKeyValidated, setPrivateKeyValidated] = useState(false);
-  const [validatingKey, setValidatingKey] = useState(false);
-  const [keyError, setKeyError] = useState<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -70,24 +66,16 @@ export function InterviewOverlay() {
   useEffect(() => {
     const k = localStorage.getItem("groq_api_key");
     if (k) setCustomKey(k);
-    // Private build: load saved key from localStorage
-    if (!IS_PUBLIC_BUILD) {
-      const pk = localStorage.getItem("private_groq_key");
-      if (pk) {
-        setPrivateKey(pk);
-        setPrivateKeyValidated(true);
-      }
-    }
   }, []);
 
   const getHeaders = () => {
     const h: Record<string, string> = {};
     if (IS_PUBLIC_BUILD) {
+      // Public exe: user provides their own Groq key
       if (customKey) h["X-Groq-Key"] = customKey;
     } else {
-      // Private build now uses the user's own Groq key
-      if (privateKey) h["X-Groq-Key"] = privateKey;
-      h["X-App-Secret"] = APP_SECRET;
+      // Private exe: send APP_SECRET so server knows it's the legit private build
+      if (APP_SECRET) h["X-App-Secret"] = APP_SECRET;
     }
     return h;
   };
@@ -388,98 +376,6 @@ export function InterviewOverlay() {
     },
     [],
   );
-
-  // ── Private build: show key-setup screen until the user validates their key ──
-  const validatePrivateKey = async () => {
-    const trimmed = privateKey.trim();
-    if (!trimmed) {
-      setKeyError("Please enter your Groq API key.");
-      return;
-    }
-    if (!trimmed.startsWith("gsk_")) {
-      setKeyError("❌ Invalid format. Groq API keys start with 'gsk_'.");
-      return;
-    }
-    setValidatingKey(true);
-    setKeyError(null);
-    try {
-      const res = await fetch("/api/answer", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Groq-Key": trimmed },
-        body: JSON.stringify({ question: "Say OK" }),
-      });
-      if (res.ok || res.status === 429) {
-        localStorage.setItem("private_groq_key", trimmed);
-        setPrivateKeyValidated(true);
-      } else if (res.status === 401) {
-        setKeyError("❌ Invalid API key. Please double-check and try again.");
-      } else {
-        setKeyError("❌ Could not validate. Check your internet and try again.");
-      }
-    } catch {
-      setKeyError("❌ Network error. Make sure you are connected.");
-    } finally {
-      setValidatingKey(false);
-    }
-  };
-
-  if (!IS_PUBLIC_BUILD && !privateKeyValidated) {
-    return (
-      <div className="fixed inset-0 flex items-center justify-center p-6 bg-black/60">
-        <div
-          className="utility-panel pointer-events-auto w-full max-w-sm rounded-xl overflow-hidden"
-          style={{ opacity: opacity / 100 }}
-        >
-          {/* Header */}
-          <div className="px-6 py-4 border-b border-white/[0.08] bg-[#1a1a1a] text-center">
-            <div className="text-2xl mb-1">🔑</div>
-            <div className="text-sm font-semibold text-[#eee]">Interview Copilot Setup</div>
-            <div className="text-[11px] text-[#666] mt-1">Enter your Groq API key to continue</div>
-          </div>
-
-          {/* Body */}
-          <div className="px-6 py-5 bg-[#181818] space-y-4">
-            <div>
-              <label className="block text-[11px] text-[#aaa] mb-1.5 font-medium uppercase tracking-wide">
-                Groq API Key
-              </label>
-              <input
-                type="password"
-                placeholder="gsk_..."
-                value={privateKey}
-                autoFocus
-                onChange={(e) => { setPrivateKey(e.target.value); setKeyError(null); }}
-                onKeyDown={(e) => e.key === "Enter" && !validatingKey && validatePrivateKey()}
-                className="w-full bg-[#111] border border-[#333] rounded-lg px-3 py-2 text-sm text-[#eee] focus:outline-none focus:border-[#555] placeholder-[#444]"
-              />
-              <div className="text-[10px] text-[#555] mt-1.5">
-                Get a free key at{" "}
-                <span className="text-[#60a5fa]">console.groq.com</span>. Stored only on this device.
-              </div>
-            </div>
-
-            {keyError && (
-              <div className="text-xs text-[#ff8a8a] bg-[#3a1f1f] border border-[#5a2f2f] rounded-lg px-3 py-2">
-                {keyError}
-              </div>
-            )}
-
-            <button
-              onClick={validatePrivateKey}
-              disabled={validatingKey || !privateKey.trim()}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold border transition disabled:opacity-40 disabled:cursor-not-allowed bg-[#1a3a2a] text-[#4ade80] border-[#2d5a3d] hover:bg-[#1f4433]"
-            >
-              {validatingKey ? (
-                <><Loader2 className="h-4 w-4 animate-spin" /> Validating key...</>
-              ) : (
-                "✓ Continue"
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="fixed inset-0 flex items-start justify-center p-3 sm:p-6 pointer-events-none">

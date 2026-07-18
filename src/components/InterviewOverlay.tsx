@@ -16,13 +16,22 @@ declare global {
       minimize?: () => Promise<void>;
       maximize?: () => Promise<void>;
       close?: () => Promise<void>;
+      isPublic?: () => boolean;
     };
   }
 }
 
-const IS_PUBLIC_BUILD = 
-  import.meta.env.VITE_PUBLIC_BUILD === "true" || 
-  (typeof window !== "undefined" && window.copilot && typeof window.copilot.isPublic === "function" && window.copilot.isPublic());
+// IS_PUBLIC_BUILD logic:
+// - VITE_PUBLIC_BUILD=true at build time → public (explicit)
+// - Plain browser (no window.copilot) → public (BYOK, no secret available)
+// - Electron public build (window.copilot.isPublic() = true) → public
+// - Electron private build (window.copilot exists, isPublic() = false) → private
+const IS_PUBLIC_BUILD =
+  import.meta.env.VITE_PUBLIC_BUILD === "true" ||
+  (typeof window !== "undefined" && (
+    !window.copilot ||
+    (typeof window.copilot.isPublic === "function" && window.copilot.isPublic())
+  ));
 const APP_SECRET = import.meta.env.VITE_APP_SECRET || "";
 
 export function InterviewOverlay() {

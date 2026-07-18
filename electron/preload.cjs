@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld("copilot", {
   maximize: () => ipcRenderer.send("window-maximize"),
   close: () => ipcRenderer.send("window-close"),
   isPublic: () => ipcRenderer.sendSync("is-public"),
+  getDebug: () => ipcRenderer.sendSync("get-debug"),
   onClickThroughChange: (cb) => {
     const listener = (_e, value) => {
       try {

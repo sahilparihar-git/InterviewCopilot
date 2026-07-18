@@ -347,6 +347,16 @@ export function InterviewOverlay() {
     }
   }, [listening]);
 
+  const toggleRecording = () => {
+    if (isRecording) {
+      stopRecording();
+    } else {
+      startRecording();
+    }
+  };
+
+  const debugInfo = typeof window !== "undefined" && window.copilot && typeof window.copilot.getDebug === "function" ? JSON.stringify(window.copilot.getDebug()) : "No Debug Info";
+
   useEffect(
     () => () => {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
@@ -430,14 +440,17 @@ export function InterviewOverlay() {
               <span className="hidden sm:inline">Opacity</span>
               <input
                 type="range"
-                min={0.35}
-                max={1}
-                step={0.02}
+                min="20"
+                max="100"
                 value={opacity}
-                onChange={(e) => setOpacity(parseFloat(e.target.value))}
-                className="w-16 sm:w-20 utility-slider"
+                onChange={(e) => setOpacity(Number(e.target.value))}
+                className="w-16 accent-[#60a5fa]"
               />
             </label>
+          </div>
+          
+          <div className="absolute top-12 right-4 text-[9px] text-red-500 bg-black p-1 z-50">
+            IS_PUBLIC_BUILD: {String(IS_PUBLIC_BUILD)} | {debugInfo}
           </div>
         </div>
 

@@ -131,6 +131,14 @@ app.whenReady().then(() => {
     event.returnValue = isPublic;
   });
 
+  ipcMain.on("get-debug", (event) => {
+    event.returnValue = {
+      isPublic,
+      execPath: process.execPath,
+      appName: app.getName()
+    };
+  });
+
   ipcMain.handle("minimize", () => {
     if (win) win.minimize();
   });

@@ -422,32 +422,9 @@ export function InterviewOverlay() {
                   <MousePointer className="h-3 w-3" />
                   {clickThrough ? "Ghost" : "Solid"}
                 </button>
-
-                {/* Minimize / Maximize / Close */}
-                <button
-                  onClick={() => window.copilot?.minimize?.()}
-                  title="Minimize"
-                  className="inline-flex items-center justify-center h-6 w-6 rounded border transition bg-[#2a2a2a] text-[#888] border-[#3a3a3a] hover:bg-[#333] hover:text-[#ccc]"
-                >
-                  <Minimize2 className="h-3 w-3" />
-                </button>
-                <button
-                  onClick={() => window.copilot?.maximize?.()}
-                  title="Maximize"
-                  className="inline-flex items-center justify-center h-6 w-6 rounded border transition bg-[#2a2a2a] text-[#888] border-[#3a3a3a] hover:bg-[#333] hover:text-[#ccc]"
-                >
-                  <div className="h-2.5 w-2.5 border border-current rounded-sm"></div>
-                </button>
-                <button
-                  onClick={() => window.copilot?.close?.()}
-                  title="Close"
-                  className="inline-flex items-center justify-center h-6 w-6 rounded border transition bg-[#2a2a2a] text-[#888] border-[#3a3a3a] hover:bg-[#c0392b] hover:text-white"
-                >
-                  <div className="h-3 w-3 relative flex items-center justify-center"><div className="w-3 h-px bg-current absolute rotate-45"></div><div className="w-3 h-px bg-current absolute -rotate-45"></div></div>
-                </button>
               </>
             )}
-            <label className="flex items-center gap-2 text-[11px] text-[#888] ml-2">
+            <label className="flex items-center gap-2 text-[11px] text-[#888] ml-2 mr-[140px]">
               <span className="hidden sm:inline">Opacity</span>
               <input
                 type="range"

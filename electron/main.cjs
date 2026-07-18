@@ -21,6 +21,12 @@ function createWindow() {
     x: workArea.x + workArea.width - width - 24,
     y: workArea.y + 24,
     frame: false,
+    titleBarStyle: "hidden",
+    titleBarOverlay: {
+      color: "#1a1a1a",
+      symbolColor: "#888888",
+      height: 42
+    },
     icon: path.join(__dirname, "..", "icon.ico"),
     transparent: true,
     backgroundColor: "#00000000",

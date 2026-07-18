@@ -1,0 +1,63 @@
+import { createFileRoute } from "@tanstack/react-router";
+
+export const Route = createFileRoute("/api/transcribe")({
+  server: {
+    handlers: {
+      POST: async ({ request }) => {
+        try {
+          const formData = await request.formData();
+          const audioFile = formData.get("audio");
+
+          if (!audioFile || !(audioFile instanceof Blob)) {
+            return new Response("Missing audio file", { status: 400 });
+          }
+
+          const clientGroqKey = request.headers.get("X-Groq-Key");
+          const clientAppSecret = request.headers.get("X-App-Secret");
+          
+          let apiKey = clientGroqKey;
+          
+          if (!apiKey) {
+            // Using the personal Vercel key -> must verify APP_SECRET
+            if (process.env.APP_SECRET && clientAppSecret !== process.env.APP_SECRET) {
+              return new Response("Unauthorized. Invalid APP_SECRET.", { status: 401 });
+            }
+            apiKey = process.env.GROQ_API_KEY;
+          }
+
+          if (!apiKey) {
+            return new Response("Groq API key not provided or configured", { status: 500 });
+          }
+
+          // Groq Whisper API expects a multipart form containing 'file' and 'model'
+          const groqFormData = new FormData();
+          groqFormData.append("file", audioFile, "recording.webm");
+          groqFormData.append("model", "whisper-large-v3-turbo");
+          groqFormData.append("response_format", "json");
+
+          const response = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${apiKey}`,
+            },
+            body: groqFormData,
+          });
+
+          if (!response.ok) {
+            const errText = await response.text();
+            console.error("Groq Whisper API error:", errText);
+            return new Response("Failed to transcribe audio", { status: response.status });
+          }
+
+          const data = await response.json();
+          return new Response(JSON.stringify({ text: data.text }), {
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (error) {
+          console.error("Transcription error:", error);
+          return new Response("Internal server error", { status: 500 });
+        }
+      },
+    },
+  },
+});

@@ -127,6 +127,10 @@ app.whenReady().then(() => {
     return clickThrough;
   });
 
+  ipcMain.on("is-public", (event) => {
+    event.returnValue = isPublic;
+  });
+
   ipcMain.handle("minimize", () => {
     if (win) win.minimize();
   });

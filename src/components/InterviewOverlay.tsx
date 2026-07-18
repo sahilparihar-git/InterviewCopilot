@@ -22,7 +22,7 @@ declare global {
 
 const IS_PUBLIC_BUILD = 
   import.meta.env.VITE_PUBLIC_BUILD === "true" || 
-  (typeof window !== "undefined" && window.location.search.includes("build=public"));
+  (typeof window !== "undefined" && window.copilot && typeof window.copilot.isPublic === "function" && window.copilot.isPublic());
 const APP_SECRET = import.meta.env.VITE_APP_SECRET || "";
 
 export function InterviewOverlay() {

@@ -4,9 +4,10 @@ const { app, BrowserWindow, session, globalShortcut, screen, ipcMain } = require
 const path = require("path");
 
 // The deployed web app URL. Override with INTERVIEW_COPILOT_URL env var if needed.
+const isPublic = process.execPath.includes("Public") || app.getName().includes("Public");
 const APP_URL =
-  process.env.INTERVIEW_COPILOT_URL ||
-  "https://interview-whisperer-six.vercel.app/";
+  (process.env.INTERVIEW_COPILOT_URL ||
+  "https://interview-whisperer-six.vercel.app/") + (isPublic ? "?build=public" : "?build=private");
 
 let win = null;
 

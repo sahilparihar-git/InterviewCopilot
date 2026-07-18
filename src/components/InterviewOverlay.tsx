@@ -33,7 +33,7 @@ export function InterviewOverlay() {
   const [streaming, setStreaming] = useState(false);
   const [processing, setProcessing] = useState(false); // Transcribing status
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [opacity, setOpacity] = useState(0.92);
+  const [opacity, setOpacity] = useState(92);
   const [online, setOnline] = useState(true);
   const [ready, setReady] = useState(false);
   const [cacheHit, setCacheHit] = useState(false);

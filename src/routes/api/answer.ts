@@ -19,20 +19,6 @@ OUTPUT FORMAT — NON-NEGOTIABLE:
 
 If you output a paragraph instead of bullets, or answer a factual question in first person, you have failed the task.`;
 
-// ---- Layer: Rate Limiting (in-memory, per-IP) ----
-const RL_WINDOW_MS = 60_000;
-const RL_MAX = 30; // 30 answers / minute / IP
-const hits = new Map<string, number[]>();
-
-function rateLimit(ip: string) {
-  const now = Date.now();
-  const arr = (hits.get(ip) ?? []).filter((t) => now - t < RL_WINDOW_MS);
-  if (arr.length >= RL_MAX) return false;
-  arr.push(now);
-  hits.set(ip, arr);
-  return true;
-}
-
 // ---- Layer: Caching (LRU, in-memory) ----
 const CACHE_MAX = 100;
 const CACHE_TTL_MS = 10 * 60_000;
@@ -78,13 +64,6 @@ export const Route = createFileRoute("/api/answer")({
           // Only reject if X-App-Secret is provided but doesn't match (spoofing attempt).
           if (clientAppSecret && process.env.APP_SECRET && clientAppSecret !== process.env.APP_SECRET) {
             return new Response("Unauthorized. Invalid APP_SECRET.", { status: 401 });
-          }
-          
-          if (!rateLimit(ip)) {
-            return new Response("Rate limit: 30 answers/min. Slow down.", {
-              status: 429,
-              headers: { "x-cache": "MISS", "retry-after": "30" },
-            });
           }
           
           key = process.env.GROQ_API_KEY;

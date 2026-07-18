@@ -355,8 +355,6 @@ export function InterviewOverlay() {
     }
   };
 
-  const debugInfo = typeof window !== "undefined" && window.copilot && typeof window.copilot.getDebug === "function" ? JSON.stringify(window.copilot.getDebug()) : "No Debug Info";
-
   useEffect(
     () => () => {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
@@ -447,10 +445,6 @@ export function InterviewOverlay() {
                 className="w-16 accent-[#60a5fa]"
               />
             </label>
-          </div>
-          
-          <div className="absolute top-12 right-4 text-[9px] text-red-500 bg-black p-1 z-50">
-            IS_PUBLIC_BUILD: {String(IS_PUBLIC_BUILD)} | {debugInfo}
           </div>
         </div>
 

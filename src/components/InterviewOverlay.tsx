@@ -214,7 +214,7 @@ export function InterviewOverlay() {
         if (abortRef.current === ctrl) setStreaming(false);
       }
     },
-    [offlineAnswer],
+    [offlineAnswer, customKey],
   );
 
   const transcribeInterim = async (audioBlob: Blob) => {
@@ -348,10 +348,10 @@ export function InterviewOverlay() {
   }, [listening]);
 
   const toggleRecording = () => {
-    if (isRecording) {
-      stopRecording();
+    if (listening) {
+      stop();
     } else {
-      startRecording();
+      start();
     }
   };
 
@@ -369,7 +369,7 @@ export function InterviewOverlay() {
     <div className="fixed inset-0 flex items-start justify-center p-3 sm:p-6 pointer-events-none">
       <div
         className="utility-panel pointer-events-auto w-full max-w-2xl rounded-lg overflow-hidden flex flex-col"
-        style={{ opacity, maxHeight: "calc(100dvh - 1.5rem)" }}
+        style={{ opacity: opacity / 100, maxHeight: "calc(100dvh - 1.5rem)" }}
       >
         {/* Header */}
         <div

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Shield, ShieldOff, MousePointer, Square, X, Minimize2 } from "lucide-react";
+import { Mic, MicOff, Shield, ShieldOff, Square, X, Minimize2 } from "lucide-react";
 import { InterviewDomain, searchPreloadedKnowledge } from "../lib/domainKnowledge";
 
-type SR = any;
+
 
 declare global {
   interface Window {
@@ -10,10 +10,8 @@ declare global {
     webkitSpeechRecognition?: any;
     copilot?: {
       onStealthChange?: (cb: (v: boolean) => void) => () => void;
-      onClickThroughChange?: (cb: (v: boolean) => void) => () => void;
       toggleStealth?: () => Promise<boolean>;
       toggleHide?: () => Promise<void>;
-      toggleClickThrough?: () => Promise<boolean>;
       minimize?: () => Promise<void>;
       maximize?: () => Promise<void>;
       close?: () => Promise<void>;
@@ -43,16 +41,13 @@ export function InterviewOverlay() {
   const [online, setOnline] = useState(true);
   const [isElectron, setIsElectron] = useState(false);
   const [stealth, setStealth] = useState(true);
-  const [clickThrough, setClickThrough] = useState(false);
   const [domain, setDomain] = useState<InterviewDomain>("cybersecurity");
-  const [systemAudio, setSystemAudio] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const listeningRef = useRef(false);
-  const isDraggingRef = useRef(false);
-  const dragStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
 
   useEffect(() => { listeningRef.current = listening; }, [listening]);
 
@@ -68,8 +63,7 @@ export function InterviewOverlay() {
     }
     if (!window.copilot?.onStealthChange) return;
     const u1 = window.copilot.onStealthChange((v) => setStealth(v));
-    const u2 = window.copilot.onClickThroughChange?.((v) => setClickThrough(v));
-    return () => { u1?.(); u2?.(); };
+    return () => { u1?.(); };
   }, []);
 
   useEffect(() => {
@@ -97,26 +91,7 @@ export function InterviewOverlay() {
     return h;
   };
 
-  // Header drag
-  const handleHeaderMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0) return;
-    isDraggingRef.current = true;
-    dragStartRef.current = { x: e.screenX, y: e.screenY };
-    const onMove = (me: MouseEvent) => {
-      if (!isDraggingRef.current) return;
-      const dx = me.screenX - dragStartRef.current.x;
-      const dy = me.screenY - dragStartRef.current.y;
-      dragStartRef.current = { x: me.screenX, y: me.screenY };
-      window.copilot?.moveWindow?.(dx, dy);
-    };
-    const onUp = () => {
-      isDraggingRef.current = false;
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
+  // Header drag logic removed because Electron natively supports WebkitAppRegion: "drag"
 
   const askAI = useCallback(async (q: string) => {
     if (!q.trim()) return;
@@ -146,13 +121,8 @@ export function InterviewOverlay() {
         const { done, value } = await reader.read();
         if (done) break;
         const text = decoder.decode(value, { stream: true });
-        for (const line of text.split("\n")) {
-          if (line.startsWith("data: ")) {
-            const d = line.slice(6).trim();
-            if (d === "[DONE]") break;
-            try { full += JSON.parse(d).text ?? ""; setAnswer(full); } catch {}
-          }
-        }
+        full += text;
+        setAnswer(full);
       }
     } catch (err: any) {
       if (err.name !== "AbortError") setErrorMsg(err.message);
@@ -163,32 +133,30 @@ export function InterviewOverlay() {
 
   const startRecording = async () => {
     try {
-      let stream: MediaStream;
-      if (systemAudio) {
-        try {
-          const display = await (navigator.mediaDevices as any).getDisplayMedia({ audio: true, video: true });
-          const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
-          const ctx = new AudioContext();
-          const dest = ctx.createMediaStreamDestination();
-          ctx.createMediaStreamSource(display).connect(dest);
-          ctx.createMediaStreamSource(mic).connect(dest);
-          stream = dest.stream;
-        } catch {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        }
-      } else {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       audioChunksRef.current = [];
       const mr = new MediaRecorder(stream, { mimeType: "audio/webm" });
       mediaRecorderRef.current = mr;
-      mr.ondataavailable = (e) => { if (e.data.size > 0) audioChunksRef.current.push(e.data); };
+      
+      mr.ondataavailable = (e) => { 
+        if (e.data.size > 0) {
+          audioChunksRef.current.push(e.data); 
+          if (listeningRef.current) {
+            const currentChunks = [...audioChunksRef.current];
+            const audioBlob = new Blob(currentChunks, { type: "audio/webm" });
+            transcribeInterim(audioBlob);
+          }
+        }
+      };
+      
       mr.onstop = async () => {
         stream.getTracks().forEach(t => t.stop());
         const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
         await transcribeAudio(blob);
       };
-      mr.start();
+      
+      // Emit data every 2.5 seconds to simulate live transcription
+      mr.start(2500);
       setListening(true);
     } catch (err: any) {
       setErrorMsg("Mic error: " + err.message);
@@ -198,6 +166,23 @@ export function InterviewOverlay() {
   const stopRecording = () => {
     mediaRecorderRef.current?.stop();
     setListening(false);
+  };
+
+  const transcribeInterim = async (blob: Blob) => {
+    try {
+      const fd = new FormData();
+      fd.append("audio", blob, "audio.webm");
+      fd.append("domain", domain);
+      const res = await fetch("/api/transcribe", { method: "POST", headers: getHeaders(), body: fd });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.text && data.text.trim() !== "") {
+          setQuestion(data.text);
+        }
+      }
+    } catch (err) {
+      // Ignore interim transcription errors
+    }
   };
 
   const transcribeAudio = async (blob: Blob) => {
@@ -211,8 +196,13 @@ export function InterviewOverlay() {
       if (!res.ok) { setErrorMsg(`Transcribe error ${res.status}`); return; }
       const data = await res.json();
       const text = data.text?.trim() ?? "";
-      if (text) { setQuestion(text); await askAI(text); }
-      else setErrorMsg("No speech detected.");
+      if (text) {
+        setQuestion(text);
+        // Auto-submit: transcribe then immediately get the AI answer
+        await askAI(text);
+      } else {
+        setErrorMsg("No speech detected.");
+      }
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
@@ -248,13 +238,12 @@ export function InterviewOverlay() {
     >
       {/* ── HEADER ── */}
       <div
-        onMouseDown={handleHeaderMouseDown}
         style={{
           display: "flex",
           alignItems: "center",
           gap: 6,
           padding: "6px 10px",
-          background: `rgba(30, 30, 30, ${Math.max(opacity / 100, 0.3)})`, // Header stays slightly more visible
+          background: `rgba(30, 30, 30, ${Math.max(opacity / 100, 0.3)})`,
           borderBottom: "1px solid rgba(255,255,255,0.08)",
           cursor: "move",
           userSelect: "none",
@@ -262,26 +251,19 @@ export function InterviewOverlay() {
           flexShrink: 0,
         } as React.CSSProperties}
       >
-        {/* Status dot */}
         <div style={{
           width: 8, height: 8, borderRadius: "50%",
           background: listening ? "#e74c3c" : "#555",
           flexShrink: 0,
           animation: listening ? "pulse 1s infinite" : "none",
         }} />
-
-        {/* Title */}
         <span style={{ fontSize: 11, fontWeight: 600, color: "#ddd", letterSpacing: 1, textTransform: "uppercase", WebkitAppRegion: "drag" } as React.CSSProperties}>
           Interview Copilot
         </span>
-
         <span style={{ fontSize: 10, color: online ? "#4ade80" : "#f87171", WebkitAppRegion: "drag" } as React.CSSProperties}>
           {online ? "● Online" : "○ Offline"}
         </span>
-
         <div style={{ flex: 1 }} />
-
-        {/* Controls — no-drag zone */}
         <div style={{ display: "flex", alignItems: "center", gap: 4, WebkitAppRegion: "no-drag" } as React.CSSProperties}>
           {/* Stealth toggle */}
           {isElectron && (
@@ -301,23 +283,7 @@ export function InterviewOverlay() {
             </button>
           )}
 
-          {/* Click-through toggle */}
-          {isElectron && (
-            <button
-              onClick={() => window.copilot?.toggleClickThrough?.()}
-              title="Toggle click-through"
-              style={{
-                WebkitAppRegion: "no-drag",
-                background: clickThrough ? "#1a2a3a" : "#2a2a2a",
-                color: clickThrough ? "#60a5fa" : "#888",
-                border: "1px solid #3a3a3a",
-                borderRadius: 4, padding: "2px 6px", fontSize: 10, cursor: "pointer", display: "flex", alignItems: "center", gap: 3,
-              }}
-            >
-              <MousePointer size={10} />
-              {clickThrough ? "Ghost" : "Solid"}
-            </button>
-          )}
+
 
           {/* Opacity */}
           <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10, color: "#666", WebkitAppRegion: "no-drag" } as React.CSSProperties}>
@@ -352,30 +318,6 @@ export function InterviewOverlay() {
         </div>
       </div>
 
-      {/* ── DOMAIN SELECTOR ── */}
-      <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 10px", background: `rgba(24, 24, 24, ${opacity / 100})`, borderBottom: "1px solid rgba(255,255,255,0.06)", flexShrink: 0 }}>
-        <span style={{ fontSize: 10, color: "#999", fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>Role:</span>
-        {([
-          { id: "cybersecurity", label: "🛡️ Cyber", activeColor: "rgba(30,58,138,0.8)", activeBorder: "#3b82f6", activeText: "#93c5fd" },
-          { id: "ai", label: "🤖 AI & ML", activeColor: "rgba(88,28,135,0.8)", activeBorder: "#a855f7", activeText: "#e9d5ff" },
-          { id: "fullstack", label: "💻 Full Stack", activeColor: "rgba(6,95,70,0.8)", activeBorder: "#10b981", activeText: "#a7f3d0" },
-        ] as const).map(({ id, label, activeColor, activeBorder, activeText }) => (
-          <button key={id} onClick={() => changeDomain(id as InterviewDomain)}
-            style={{
-              WebkitAppRegion: "no-drag",
-              background: domain === id ? activeColor : "rgba(34,34,34,0.7)",
-              color: domain === id ? activeText : "#ccc",
-              border: `1px solid ${domain === id ? activeBorder : "#444"}`,
-              borderRadius: 4, padding: "3px 10px", fontSize: 11, cursor: "pointer", fontWeight: 500,
-            } as React.CSSProperties}
-          >{label}</button>
-        ))}
-        <div style={{ flex: 1 }} />
-        <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, color: "#ccc", cursor: "pointer", WebkitAppRegion: "no-drag" } as React.CSSProperties}>
-          <input type="checkbox" checked={systemAudio} onChange={e => setSystemAudio(e.target.checked)} style={{ accentColor: "#60a5fa" }} />
-          Speaker Audio
-        </label>
-      </div>
 
       {/* ── QUESTION BOX ── */}
       <div style={{ padding: "8px 10px 4px", flexShrink: 0, background: "transparent" }}>

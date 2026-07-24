@@ -8,9 +8,11 @@ import fs from "fs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const publicDir = path.join(__dirname, "..", ".output-public");
+
 // Manually load .env since dotenv might not be installed
 try {
-  const envPath = path.join(__dirname, "..", ".env");
+  const envPath = path.join(publicDir, ".env");
   if (fs.existsSync(envPath)) {
     const envFile = fs.readFileSync(envPath, "utf-8");
     envFile.split(/\r?\n/).forEach(line => {
@@ -18,18 +20,16 @@ try {
       if (match) {
         const key = match[1];
         let val = match[2] || "";
-        // Remove quotes if present
         val = val.replace(/^(['"`])(.*)\1$/, "$2");
         if (!process.env[key]) process.env[key] = val;
       }
     });
-    console.log("[runner] Loaded .env file");
+    console.log("[runner] Loaded .env file from .output-public");
   }
 } catch (e) {
   console.log("[runner] Failed to load .env:", e.message);
 }
 
-const publicDir = path.join(__dirname, "..", ".output-public");
 const serverPath = path.join(__dirname, "..", ".output", "server", "index.mjs");
 
 const MIME = {

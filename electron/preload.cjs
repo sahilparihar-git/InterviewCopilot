@@ -15,7 +15,6 @@ contextBridge.exposeInMainWorld("copilot", {
   },
   toggleStealth: () => ipcRenderer.invoke("toggle-stealth"),
   toggleHide: () => ipcRenderer.invoke("toggle-hide"),
-  toggleClickThrough: () => ipcRenderer.invoke("toggle-click-through"),
   minimize: () => {
     ipcRenderer.send("window-minimize");
     ipcRenderer.invoke("minimize");
@@ -31,15 +30,4 @@ contextBridge.exposeInMainWorld("copilot", {
   moveWindow: (deltaX, deltaY) => ipcRenderer.send("move-window", { deltaX, deltaY }),
   isPublic: () => ipcRenderer.sendSync("is-public"),
   getDebug: () => ipcRenderer.sendSync("get-debug"),
-  onClickThroughChange: (cb) => {
-    const listener = (_e, value) => {
-      try {
-        cb(Boolean(value));
-      } catch {
-        /* noop */
-      }
-    };
-    ipcRenderer.on("click-through-changed", listener);
-    return () => ipcRenderer.removeListener("click-through-changed", listener);
-  },
 });

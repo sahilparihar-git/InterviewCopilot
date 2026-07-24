@@ -127,6 +127,7 @@ async function createWindow() {
   console.log("[copilot] Loading URL:", targetUrl);
   win.loadURL(targetUrl);
 
+  // DevTools disabled for production — uncomment below line to debug:
   // win.webContents.openDevTools({ mode: "detach" });
 
   win.on("closed", () => {
@@ -137,13 +138,7 @@ async function createWindow() {
 app.whenReady().then(() => {
   createWindow();
 
-  // Toggle click-through with Ctrl/Cmd+Alt+I
-  let clickThrough = false;
-  globalShortcut.register("CommandOrControl+Alt+I", () => {
-    if (!win) return;
-    clickThrough = !clickThrough;
-    win.setIgnoreMouseEvents(clickThrough, { forward: true });
-  });
+
 
   // Toggle show/hide with Ctrl/Cmd+Alt+H
   globalShortcut.register("CommandOrControl+Alt+H", () => {
@@ -179,13 +174,7 @@ app.whenReady().then(() => {
     else win.show();
   });
 
-  ipcMain.handle("toggle-click-through", () => {
-    if (!win) return;
-    clickThrough = !clickThrough;
-    win.setIgnoreMouseEvents(clickThrough, { forward: true });
-    win.webContents.send("click-through-changed", clickThrough);
-    return clickThrough;
-  });
+
 
   ipcMain.on("is-public", (event) => {
     event.returnValue = isPublic;

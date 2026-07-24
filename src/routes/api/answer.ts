@@ -95,14 +95,7 @@ export const Route = createFileRoute("/api/answer")({
           headers: { Authorization: `Bearer ${key}` },
         });
 
-        const domain = request.headers.get("X-Domain") || "cybersecurity";
-        const domainContext = domain === "ai"
-          ? "Target Domain: Artificial Intelligence & Machine Learning (Internship & Entry-Level Job Roles). Focus on clear, accurate definitions for ML, Neural Networks, Transformers, RAG, PyTorch, Evaluation Metrics, and Data Preprocessing."
-          : domain === "fullstack"
-          ? "Target Domain: Full Stack Development (Internship & Entry-Level Job Roles). Focus on clear, accurate answers for React, Node.js, REST/GraphQL APIs, Databases (SQL/NoSQL), Auth (JWT/OAuth), and Basic System Design."
-          : "Target Domain: Cybersecurity (Primary - SOC Analyst, PenTesting, IAM, Network Security Internship & Entry-Level Job Roles). Focus on clear, accurate answers for OWASP Top 10, SIEM, Firewalls, Cryptography, XSS/CSRF/SQLi, Zero Trust, and Incident Response.";
-
-        const activeSystemPrompt = `${SYSTEM_PROMPT}\n\n${domainContext}`;
+        const activeSystemPrompt = `${SYSTEM_PROMPT}\n\nTarget Domain: General Software Engineering, Web Development (Frontend/Backend), Cybersecurity, and Artificial Intelligence (ML/Data Science). Focus on clear, accurate answers for any of these domains without needing to switch.`;
 
         try {
           const result = streamText({

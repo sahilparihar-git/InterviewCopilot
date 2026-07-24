@@ -1,38 +1,97 @@
 // Interview Copilot — Electron main process
-// Transparent, frameless, always-on-top window that floats over any app.
-const { app, BrowserWindow, session, globalShortcut, screen, ipcMain } = require("electron");
+// Uses utilityProcess to run the Nitro server as a real Node.js child process.
+const {
+  app,
+  BrowserWindow,
+  session,
+  globalShortcut,
+  screen,
+  ipcMain,
+  utilityProcess,
+} = require("electron");
 const path = require("path");
+const fs = require("fs");
 
-// The deployed web app URL. Override with INTERVIEW_COPILOT_URL env var if needed.
-const isPublic = process.execPath.includes("Public") || app.getName().includes("Public");
-const APP_URL =
-  (process.env.INTERVIEW_COPILOT_URL ||
-  "https://interview-whisperer-six.vercel.app/") + (isPublic ? "?build=public" : "?build=private");
-
+const isPublic =
+  process.execPath.includes("Public") || app.getName().includes("Public");
 let win = null;
+let serverProc = null;
 
-function createWindow() {
+// ---- Start server via utilityProcess ----
+function startServer() {
+  return new Promise((resolve) => {
+    const runnerPath = path.join(__dirname, "server-runner.mjs");
+
+    if (!fs.existsSync(runnerPath)) {
+      console.warn("[copilot] server-runner.mjs not found — using Vercel fallback");
+      resolve("https://interview-whisperer-six.vercel.app/?build=" + (isPublic ? "public" : "private"));
+      return;
+    }
+
+    let resolved = false;
+    const done = (url) => {
+      if (!resolved) {
+        resolved = true;
+        resolve(url);
+      }
+    };
+
+    try {
+      serverProc = utilityProcess.fork(runnerPath, [], {
+        stdio: "pipe",
+        env: { ...process.env },
+      });
+
+      serverProc.stdout.on("data", (d) => process.stdout.write("[server] " + d));
+      serverProc.stderr.on("data", (d) => process.stderr.write("[server] " + d));
+
+      serverProc.on("message", (msg) => {
+        if (msg && msg.type === "ready") {
+          console.log("[copilot] Server ready on port", msg.port);
+          done(`http://127.0.0.1:3719?build=${isPublic ? "public" : "private"}`);
+        }
+      });
+
+      serverProc.on("exit", (code) => {
+        console.error("[copilot] Server process exited with code:", code);
+        done("https://interview-whisperer-six.vercel.app/?build=" + (isPublic ? "public" : "private"));
+      });
+    } catch (e) {
+      console.error("[copilot] utilityProcess.fork failed:", e);
+      done("https://interview-whisperer-six.vercel.app/?build=" + (isPublic ? "public" : "private"));
+    }
+
+    // 8-second timeout fallback
+    setTimeout(() => {
+      console.warn("[copilot] Server startup timed out — loading anyway");
+      done(`http://127.0.0.1:3719?build=${isPublic ? "public" : "private"}`);
+    }, 8000);
+  });
+}
+
+async function createWindow() {
   const { workArea } = screen.getPrimaryDisplay();
-  const width = 720;
-  const height = 520;
+  const width = 500;
+  const height = 580;
+  // Center horizontally, sit near top (but below any system bar)
+  const x = Math.round(workArea.x + (workArea.width - width) / 2);
+  const y = workArea.y + 60;
 
   win = new BrowserWindow({
     width,
     height,
-    x: workArea.x + workArea.width - width - 24,
-    y: workArea.y + 24,
+    x,
+    y,
     frame: false,
-    titleBarStyle: "hidden",
-    titleBarOverlay: {
-      color: "#1a1a1a",
-      symbolColor: "#888888",
-      height: 42
-    },
-    icon: path.join(__dirname, "..", "icon.ico"),
+    icon: fs.existsSync(path.join(__dirname, "..", "icon-private.ico"))
+      ? path.join(__dirname, "..", "icon-private.ico")
+      : path.join(__dirname, "..", "icon.ico"),
     transparent: true,
     backgroundColor: "#00000000",
-    hasShadow: false,
+    hasShadow: true,
     resizable: true,
+    minWidth: 380,
+    minHeight: 300,
     alwaysOnTop: true,
     skipTaskbar: false,
     title: "Interview Copilot",
@@ -47,11 +106,9 @@ function createWindow() {
   win.setAlwaysOnTop(true, "screen-saver");
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
 
-  // Stealth mode starts ON to hide from screen sharing by default.
+  // Stealth mode ON by default
   win.setContentProtection(true);
 
-
-  // Grant mic permission automatically (this is a personal tool)
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
     if (
       permission === "media" ||
@@ -63,10 +120,14 @@ function createWindow() {
     callback(false);
   });
 
-  // Force Electron to always fetch the latest live code from Vercel instead of using old cached UI
   session.defaultSession.clearCache();
 
-  win.loadURL(APP_URL);
+  // Start server, then load
+  const targetUrl = await startServer();
+  console.log("[copilot] Loading URL:", targetUrl);
+  win.loadURL(targetUrl);
+
+  // win.webContents.openDevTools({ mode: "detach" });
 
   win.on("closed", () => {
     win = null;
@@ -91,7 +152,7 @@ app.whenReady().then(() => {
     else win.show();
   });
 
-  // Toggle screen-share stealth with Ctrl/Cmd+Alt+S (Starts TRUE now)
+  // Toggle screen-share stealth with Ctrl/Cmd+Alt+S (starts TRUE)
   let stealth = true;
   const stealthOk = globalShortcut.register("CommandOrControl+Alt+S", () => {
     if (!win) return;
@@ -103,8 +164,7 @@ app.whenReady().then(() => {
     console.warn("[copilot] Could not register Ctrl+Alt+S — another app owns it.");
   }
 
-
-  // ---- IPC handlers for UI buttons ----
+  // ---- IPC handlers ----
   ipcMain.handle("toggle-stealth", () => {
     if (!win) return;
     stealth = !stealth;
@@ -135,22 +195,29 @@ app.whenReady().then(() => {
     event.returnValue = {
       isPublic,
       execPath: process.execPath,
-      appName: app.getName()
+      appName: app.getName(),
     };
   });
 
-  ipcMain.handle("minimize", () => {
-    if (win) win.minimize();
-  });
-
-  ipcMain.handle("maximize", () => {
+  const handleMin = () => { if (win) win.minimize(); };
+  const handleMax = () => {
     if (!win) return;
     if (win.isMaximized()) win.unmaximize();
     else win.maximize();
-  });
+  };
+  const handleClose = () => { if (win) win.close(); };
 
-  ipcMain.handle("close", () => {
-    if (win) win.close();
+  ipcMain.handle("minimize", handleMin);
+  ipcMain.on("window-minimize", handleMin);
+  ipcMain.handle("maximize", handleMax);
+  ipcMain.on("window-maximize", handleMax);
+  ipcMain.handle("close", handleClose);
+  ipcMain.on("window-close", handleClose);
+
+  ipcMain.on("move-window", (_event, { deltaX, deltaY }) => {
+    if (!win) return;
+    const [x, y] = win.getPosition();
+    win.setPosition(x + deltaX, y + deltaY);
   });
 
   app.on("activate", () => {
@@ -163,5 +230,8 @@ app.on("window-all-closed", () => {
 });
 
 app.on("will-quit", () => {
+  if (serverProc) {
+    try { serverProc.kill(); } catch {}
+  }
   globalShortcut.unregisterAll();
 });

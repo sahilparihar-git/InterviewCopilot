@@ -30,10 +30,18 @@ export const Route = createFileRoute("/api/transcribe")({
             return new Response("Groq API key not provided or configured", { status: 500 });
           }
 
+          const domainHeader = request.headers.get("X-Domain") || "cybersecurity";
+          const domainVocab = domainHeader === "ai" 
+            ? "Artificial Intelligence, Machine Learning, Deep Learning, PyTorch, LLM, RAG, Neural Network, Overfitting, Transformer, Fine-tuning, NLP, Computer Vision."
+            : domainHeader === "fullstack"
+            ? "Full Stack, React, TypeScript, Node.js, Express, REST API, GraphQL, SQL, NoSQL, MongoDB, PostgreSQL, Docker, Kubernetes, Microservices."
+            : "Cybersecurity, SOC Analyst, Penetration Testing, Ethical Hacking, SIEM, Splunk, Wireshark, Nmap, Metasploit, OWASP Top 10, XSS, CSRF, SQL Injection, Zero Trust, Firewall, Cryptography, AES, RSA, SHA-256, IAM, OAuth2, SAML, CVE, CVSS, Incident Response, DFIR, EDR, Buffer Overflow.";
+
           // Groq Whisper API expects a multipart form containing 'file' and 'model'
           const groqFormData = new FormData();
           groqFormData.append("file", audioFile, "recording.webm");
           groqFormData.append("model", "whisper-large-v3-turbo");
+          groqFormData.append("prompt", domainVocab);
           groqFormData.append("response_format", "json");
 
           const response = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {

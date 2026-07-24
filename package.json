@@ -16,7 +16,7 @@
     "electron:dev": "electron electron/main.cjs",
     "electron:local": "electron electron/main.local.cjs",
     "electron:package": "electron-packager . InterviewCopilot --overwrite --out=electron-release --ignore=^/src --ignore=^/public --ignore=^/electron-release --ignore=^/.lovable --ignore=^/.workspace --icon=icon.ico",
-    "electron:build-private": "cross-env VITE_PUBLIC_BUILD=false vite build && electron-packager . InterviewCopilot-Private --overwrite --out=electron-release --ignore=^/src --ignore=^/public --ignore=^/electron-release --ignore=^/.lovable --ignore=^/.workspace --icon=icon.ico",
+    "electron:build-private": "cross-env VITE_PUBLIC_BUILD=false vite build && electron-packager . InterviewCopilot-Private --overwrite --out=electron-release --ignore=^/src --ignore=^/public --ignore=^/electron-release --ignore=^/.lovable --ignore=^/.workspace --icon=icon-private.ico",
     "electron:build-public": "cross-env VITE_PUBLIC_BUILD=true vite build && electron-packager . InterviewCopilot-Public --overwrite --out=electron-release --ignore=^/src --ignore=^/public --ignore=^/electron-release --ignore=^/.lovable --ignore=^/.workspace --icon=icon.ico"
   },
   "dependencies": {

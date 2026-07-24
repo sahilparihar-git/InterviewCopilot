@@ -16,9 +16,19 @@ contextBridge.exposeInMainWorld("copilot", {
   toggleStealth: () => ipcRenderer.invoke("toggle-stealth"),
   toggleHide: () => ipcRenderer.invoke("toggle-hide"),
   toggleClickThrough: () => ipcRenderer.invoke("toggle-click-through"),
-  minimize: () => ipcRenderer.send("window-minimize"),
-  maximize: () => ipcRenderer.send("window-maximize"),
-  close: () => ipcRenderer.send("window-close"),
+  minimize: () => {
+    ipcRenderer.send("window-minimize");
+    ipcRenderer.invoke("minimize");
+  },
+  maximize: () => {
+    ipcRenderer.send("window-maximize");
+    ipcRenderer.invoke("maximize");
+  },
+  close: () => {
+    ipcRenderer.send("window-close");
+    ipcRenderer.invoke("close");
+  },
+  moveWindow: (deltaX, deltaY) => ipcRenderer.send("move-window", { deltaX, deltaY }),
   isPublic: () => ipcRenderer.sendSync("is-public"),
   getDebug: () => ipcRenderer.sendSync("get-debug"),
   onClickThroughChange: (cb) => {

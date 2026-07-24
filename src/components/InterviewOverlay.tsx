@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Loader2, Shield, ShieldOff, Eye, EyeOff, MousePointer, Minimize2 } from "lucide-react";
+import { Mic, MicOff, Shield, ShieldOff, MousePointer, Square, X, Minimize2 } from "lucide-react";
+import { InterviewDomain, searchPreloadedKnowledge } from "../lib/domainKnowledge";
 
 type SR = any;
 
@@ -16,569 +17,440 @@ declare global {
       minimize?: () => Promise<void>;
       maximize?: () => Promise<void>;
       close?: () => Promise<void>;
+      moveWindow?: (deltaX: number, deltaY: number) => void;
       isPublic?: () => boolean;
     };
   }
 }
 
-// IS_PUBLIC_BUILD is ONLY true for the Electron Public .exe build.
-// - Electron Public build (window.copilot.isPublic() = true) → BYOK (user enters their own key)
-// - Electron Private build (window.copilot exists, isPublic() = false) → uses server key
-// - Browser / Vercel website (no window.copilot) → uses server key
 const IS_PUBLIC_BUILD =
   import.meta.env.VITE_PUBLIC_BUILD === "true" ||
-  (
-    typeof window !== "undefined" &&
+  (typeof window !== "undefined" &&
     window.copilot != null &&
     typeof window.copilot.isPublic === "function" &&
-    window.copilot.isPublic()
-  );
+    window.copilot.isPublic());
+
 const APP_SECRET = import.meta.env.VITE_APP_SECRET || "";
 
 export function InterviewOverlay() {
   const [listening, setListening] = useState(false);
-  const [supported, setSupported] = useState(true);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
   const [streaming, setStreaming] = useState(false);
-  const [processing, setProcessing] = useState(false); // Transcribing status
+  const [processing, setProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [opacity, setOpacity] = useState(92);
+  const [opacity, setOpacity] = useState(95);
   const [online, setOnline] = useState(true);
-  const [ready, setReady] = useState(false);
-  const [cacheHit, setCacheHit] = useState(false);
-  const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [isElectron, setIsElectron] = useState(false);
   const [stealth, setStealth] = useState(true);
   const [clickThrough, setClickThrough] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
-  const [customKey, setCustomKey] = useState("");
+  const [domain, setDomain] = useState<InterviewDomain>("cybersecurity");
+  const [systemAudio, setSystemAudio] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const listeningRef = useRef(false);
+  const isDraggingRef = useRef(false);
+  const dragStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  useEffect(() => {
-    listeningRef.current = listening;
-  }, [listening]);
+  useEffect(() => { listeningRef.current = listening; }, [listening]);
 
   useEffect(() => {
     const k = localStorage.getItem("groq_api_key");
-    if (k) setCustomKey(k);
+    const savedDomain = localStorage.getItem("interview_domain") as InterviewDomain;
+    if (savedDomain) setDomain(savedDomain);
   }, []);
 
-  const getHeaders = () => {
-    const h: Record<string, string> = {};
-    if (IS_PUBLIC_BUILD) {
-      // Public exe: user provides their own Groq key
-      if (customKey) h["X-Groq-Key"] = customKey;
-    } else {
-      // Private exe: send APP_SECRET so server knows it's the legit private build
-      if (APP_SECRET) h["X-App-Secret"] = APP_SECRET;
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.copilot != null) {
+      setIsElectron(true);
     }
-    return h;
-  };
+    if (!window.copilot?.onStealthChange) return;
+    const u1 = window.copilot.onStealthChange((v) => setStealth(v));
+    const u2 = window.copilot.onClickThroughChange?.((v) => setClickThrough(v));
+    return () => { u1?.(); u2?.(); };
+  }, []);
 
   useEffect(() => {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setSupported(false);
-    }
     setOnline(navigator.onLine);
     const on = () => setOnline(true);
     const off = () => setOnline(false);
     window.addEventListener("online", on);
     window.addEventListener("offline", off);
-    return () => {
-      window.removeEventListener("online", on);
-      window.removeEventListener("offline", off);
-    };
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
   }, []);
 
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.copilot?.onStealthChange) return;
-    setIsElectron(true);
-    const unsub1 = window.copilot.onStealthChange((v) => setStealth(v));
-    const unsub2 = window.copilot.onClickThroughChange?.((v) => setClickThrough(v));
-    return () => { unsub1?.(); unsub2?.(); };
-  }, []);
-
-  const offlineAnswer = useCallback((q: string) => {
-    const ql = q.toLowerCase();
-    const canned: { match: RegExp; bullets: string[] }[] = [
-      {
-        match: /tell.*about.*yourself|introduce.*yourself/,
-        bullets: [
-          "I'm a developer focused on building practical, user-first products.",
-          "Strong in JavaScript, React, and modern web stacks.",
-          "I enjoy solving real problems and shipping fast.",
-          "Always learning — currently exploring AI-driven tools.",
-        ],
-      },
-      {
-        match: /strength/,
-        bullets: [
-          "I'm a fast learner and adapt quickly to new tech.",
-          "I focus on clean, maintainable code.",
-          "Strong communicator — I keep teams aligned.",
-        ],
-      },
-      {
-        match: /weakness/,
-        bullets: [
-          "I sometimes over-focus on details early on.",
-          "I'm fixing this by timeboxing tasks.",
-          "It's made me ship faster without losing quality.",
-        ],
-      },
-      {
-        match: /why.*(company|us|join)/,
-        bullets: [
-          "Your product solves a real problem I care about.",
-          "The team's engineering culture stands out.",
-          "I want to grow where impact and learning are high.",
-        ],
-      },
-      {
-        match: /android.*(apple|ios)|ios.*android|difference.*android/,
-        bullets: [
-          "Android is open-source (Google); iOS is closed (Apple).",
-          "Android runs on many brands; iOS only on iPhones.",
-          "Android allows deep customization; iOS is more locked-down.",
-          "iOS gets faster updates; Android updates depend on OEMs.",
-          "Both have strong app ecosystems via Play Store and App Store.",
-        ],
-      },
-    ];
-    const hit = canned.find((c) => c.match.test(ql));
-    const bullets = hit?.bullets ?? [
-      "Offline mode — no internet detected.",
-      "Reconnect for a tailored AI answer.",
-      "Tip: stay calm, structure your reply in 3 points.",
-    ];
-    return bullets.map((b) => `• ${b}`).join("\n");
-  }, []);
-
-  const askAI = useCallback(
-    async (q: string) => {
-      abortRef.current?.abort();
-      const ctrl = new AbortController();
-      abortRef.current = ctrl;
-
-      setQuestion(q);
-      setAnswer("");
-      setStreaming(true);
-      setReady(false);
-      setErrorMsg(null);
-      setCacheHit(false);
-      setLatencyMs(null);
-      const t0 = performance.now();
-
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        setAnswer(offlineAnswer(q));
-        setStreaming(false);
-        setReady(true);
-        setErrorMsg("Offline — showing cached answer.");
-        return;
-      }
-
-      if (IS_PUBLIC_BUILD && !customKey) {
-        setAnswer("Please enter your Groq API key in Settings (⚙️) to use the public build.");
-        setStreaming(false);
-        setReady(true);
-        setErrorMsg("API key required.");
-        return;
-      }
-
-      try {
-        const res = await fetch("/api/answer", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...getHeaders() },
-          body: JSON.stringify({ question: q }),
-          signal: ctrl.signal,
-        });
-        if (res.status === 429) {
-          setAnswer(offlineAnswer(q));
-          setReady(true);
-          setErrorMsg("Rate limited (30/min). Cached answer shown.");
-          return;
-        }
-        if (!res.ok || !res.body) throw new Error(await res.text());
-        setCacheHit(res.headers.get("x-cache") === "HIT");
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let acc = "";
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          acc += decoder.decode(value, { stream: true });
-          setAnswer(acc);
-        }
-        setReady(true);
-        setLatencyMs(Math.round(performance.now() - t0));
-      } catch (e: any) {
-        if (e?.name === "AbortError") return;
-        console.error("[copilot] askAI failed", e);
-        setAnswer(offlineAnswer(q));
-        setReady(true);
-        setErrorMsg("Network error — showing cached answer.");
-      } finally {
-        if (abortRef.current === ctrl) setStreaming(false);
-      }
-    },
-    [offlineAnswer, customKey],
-  );
-
-  const transcribeInterim = async (audioBlob: Blob) => {
-    if (IS_PUBLIC_BUILD && !customKey) return;
-    try {
-      const formData = new FormData();
-      formData.append("audio", audioBlob, "recording.webm");
-
-      const response = await fetch("/api/transcribe", {
-        method: "POST",
-        headers: getHeaders(),
-        body: formData,
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        if (data.text && data.text.trim() !== "") {
-          setQuestion(data.text);
-        }
-      }
-    } catch (err) {
-      // Ignore interim transcription errors
-    }
+  const changeDomain = (d: InterviewDomain) => {
+    setDomain(d);
+    localStorage.setItem("interview_domain", d);
   };
 
-  const transcribeAudio = async (audioBlob: Blob) => {
-    if (IS_PUBLIC_BUILD && !customKey) {
-      setErrorMsg("Please enter your Groq API key in Settings (⚙️).");
+  const getHeaders = () => {
+    const h: Record<string, string> = { "X-Domain": domain };
+    if (IS_PUBLIC_BUILD) {
+      const k = localStorage.getItem("groq_api_key");
+      if (k) h["X-Groq-Key"] = k;
+    } else {
+      if (APP_SECRET) h["X-App-Secret"] = APP_SECRET;
+    }
+    return h;
+  };
+
+  // Header drag
+  const handleHeaderMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    isDraggingRef.current = true;
+    dragStartRef.current = { x: e.screenX, y: e.screenY };
+    const onMove = (me: MouseEvent) => {
+      if (!isDraggingRef.current) return;
+      const dx = me.screenX - dragStartRef.current.x;
+      const dy = me.screenY - dragStartRef.current.y;
+      dragStartRef.current = { x: me.screenX, y: me.screenY };
+      window.copilot?.moveWindow?.(dx, dy);
+    };
+    const onUp = () => {
+      isDraggingRef.current = false;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const askAI = useCallback(async (q: string) => {
+    if (!q.trim()) return;
+    const cached = searchPreloadedKnowledge(q, domain);
+    if (cached) {
+      setAnswer(cached);
       return;
     }
-    try {
-      setProcessing(true);
-      const formData = new FormData();
-      formData.append("audio", audioBlob, "recording.webm");
-
-      const response = await fetch("/api/transcribe", {
-        method: "POST",
-        headers: getHeaders(),
-        body: formData,
-      });
-
-      if (!response.ok) {
-        throw new Error(await response.text());
-      }
-
-      const data = await response.json();
-      const transcribedText = data.text;
-      
-      if (!transcribedText || transcribedText.trim() === "") {
-        setProcessing(false);
-        setErrorMsg("Could not hear any speech. Try again.");
-        return;
-      }
-
-      setProcessing(false);
-      setQuestion(transcribedText);
-      askAI(transcribedText);
-    } catch (err: any) {
-      console.error("Transcription error:", err);
-      setProcessing(false);
-      setErrorMsg(err?.message ? `Transcription failed: ${err.message}` : "Failed to transcribe audio.");
-    }
-  };
-
-  const toBullets = (raw: string) => {
-    if (!raw) return raw;
-    const trimmed = raw.trim();
-    if (trimmed.split("\n").some((l) => l.trim().startsWith("•"))) return trimmed;
-    const parts = trimmed
-      .replace(/\s+/g, " ")
-      .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 5);
-    return parts.map((p) => `• ${p}`).join("\n");
-  };
-
-  const start = useCallback(async () => {
     abortRef.current?.abort();
-    setQuestion("");
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setAnswer("");
-    setReady(false);
+    setStreaming(true);
     setErrorMsg(null);
-    setProcessing(false);
-    audioChunksRef.current = [];
-
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
+      const res = await fetch("/api/answer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getHeaders() },
+        body: JSON.stringify({ question: q }),
+        signal: ctrl.signal,
       });
-
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-          if (listeningRef.current) {
-            const currentChunks = [...audioChunksRef.current];
-            const audioBlob = new Blob(currentChunks, { type: "audio/webm" });
-            transcribeInterim(audioBlob);
+      if (!res.ok) { setErrorMsg(`Error ${res.status}`); setStreaming(false); return; }
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let full = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const text = decoder.decode(value, { stream: true });
+        for (const line of text.split("\n")) {
+          if (line.startsWith("data: ")) {
+            const d = line.slice(6).trim();
+            if (d === "[DONE]") break;
+            try { full += JSON.parse(d).text ?? ""; setAnswer(full); } catch {}
           }
         }
-      };
+      }
+    } catch (err: any) {
+      if (err.name !== "AbortError") setErrorMsg(err.message);
+    } finally {
+      setStreaming(false);
+    }
+  }, [domain]);
 
-      mediaRecorder.onstop = () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-        transcribeAudio(audioBlob);
-        stream.getTracks().forEach((track) => track.stop());
+  const startRecording = async () => {
+    try {
+      let stream: MediaStream;
+      if (systemAudio) {
+        try {
+          const display = await (navigator.mediaDevices as any).getDisplayMedia({ audio: true, video: true });
+          const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const ctx = new AudioContext();
+          const dest = ctx.createMediaStreamDestination();
+          ctx.createMediaStreamSource(display).connect(dest);
+          ctx.createMediaStreamSource(mic).connect(dest);
+          stream = dest.stream;
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
+      } else {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+      audioChunksRef.current = [];
+      const mr = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      mediaRecorderRef.current = mr;
+      mr.ondataavailable = (e) => { if (e.data.size > 0) audioChunksRef.current.push(e.data); };
+      mr.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        await transcribeAudio(blob);
       };
-
-      // Emit data every 2.5 seconds to simulate live transcription
-      mediaRecorder.start(2500);
+      mr.start();
       setListening(true);
-    } catch (err) {
-      console.error("Microphone error:", err);
-      setListening(false);
-      setErrorMsg("Microphone permission denied or unavailable.");
-    }
-  }, [askAI]);
-
-  const stop = useCallback(() => {
-    if (mediaRecorderRef.current && listening) {
-      mediaRecorderRef.current.stop();
-      setListening(false);
-    }
-  }, [listening]);
-
-  const toggleRecording = () => {
-    if (listening) {
-      stop();
-    } else {
-      start();
+    } catch (err: any) {
+      setErrorMsg("Mic error: " + err.message);
     }
   };
 
-  useEffect(
-    () => () => {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
-        mediaRecorderRef.current.stop();
-      }
-      abortRef.current?.abort();
-    },
-    [],
-  );
+  const stopRecording = () => {
+    mediaRecorderRef.current?.stop();
+    setListening(false);
+  };
+
+  const transcribeAudio = async (blob: Blob) => {
+    setProcessing(true);
+    setErrorMsg(null);
+    try {
+      const fd = new FormData();
+      fd.append("audio", blob, "audio.webm");
+      fd.append("domain", domain);
+      const res = await fetch("/api/transcribe", { method: "POST", headers: getHeaders(), body: fd });
+      if (!res.ok) { setErrorMsg(`Transcribe error ${res.status}`); return; }
+      const data = await res.json();
+      const text = data.text?.trim() ?? "";
+      if (text) { setQuestion(text); await askAI(text); }
+      else setErrorMsg("No speech detected.");
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleToggle = () => {
+    if (listening) stopRecording();
+    else startRecording();
+  };
+
+  const handleTextKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (question.trim()) askAI(question);
+    }
+  };
+
+  const status = listening ? "Listening…" : processing ? "Processing…" : streaming ? "Answering…" : "Ready";
 
   return (
-    <div className="fixed inset-0 flex items-start justify-center p-3 sm:p-6 pointer-events-none">
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: `rgba(20, 20, 20, ${opacity / 100})`, // Fades the background, keeps text opaque
+        display: "flex",
+        flexDirection: "column",
+        overflow: "hidden",
+        fontFamily: "system-ui, -apple-system, sans-serif",
+      }}
+    >
+      {/* ── HEADER ── */}
       <div
-        className="utility-panel pointer-events-auto w-full max-w-2xl rounded-lg overflow-hidden flex flex-col"
-        style={{ opacity: opacity / 100, maxHeight: "calc(100dvh - 1.5rem)" }}
+        onMouseDown={handleHeaderMouseDown}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          padding: "6px 10px",
+          background: `rgba(30, 30, 30, ${Math.max(opacity / 100, 0.3)})`, // Header stays slightly more visible
+          borderBottom: "1px solid rgba(255,255,255,0.08)",
+          cursor: "move",
+          userSelect: "none",
+          WebkitAppRegion: "drag",
+          flexShrink: 0,
+        } as React.CSSProperties}
       >
-        {/* Header */}
-        <div
-          className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-white/[0.08] select-none bg-[#1a1a1a]"
-          style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
-        >
-          <div className="flex items-center gap-3">
-            <div
-              className={`h-2 w-2 rounded-full ${listening ? "bg-[#e74c3c]" : "bg-[#666]"}`}
+        {/* Status dot */}
+        <div style={{
+          width: 8, height: 8, borderRadius: "50%",
+          background: listening ? "#e74c3c" : "#555",
+          flexShrink: 0,
+          animation: listening ? "pulse 1s infinite" : "none",
+        }} />
+
+        {/* Title */}
+        <span style={{ fontSize: 11, fontWeight: 600, color: "#ddd", letterSpacing: 1, textTransform: "uppercase", WebkitAppRegion: "drag" } as React.CSSProperties}>
+          Interview Copilot
+        </span>
+
+        <span style={{ fontSize: 10, color: online ? "#4ade80" : "#f87171", WebkitAppRegion: "drag" } as React.CSSProperties}>
+          {online ? "● Online" : "○ Offline"}
+        </span>
+
+        <div style={{ flex: 1 }} />
+
+        {/* Controls — no-drag zone */}
+        <div style={{ display: "flex", alignItems: "center", gap: 4, WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+          {/* Stealth toggle */}
+          {isElectron && (
+            <button
+              onClick={() => window.copilot?.toggleStealth?.()}
+              title={stealth ? "Hidden from screen share" : "Visible in screen share"}
+              style={{
+                WebkitAppRegion: "no-drag",
+                background: stealth ? "#1a3a2a" : "#3a1f1f",
+                color: stealth ? "#4ade80" : "#f87171",
+                border: `1px solid ${stealth ? "#2d5a3d" : "#5a2f2f"}`,
+                borderRadius: 4, padding: "2px 6px", fontSize: 10, cursor: "pointer", display: "flex", alignItems: "center", gap: 3,
+              }}
+            >
+              {stealth ? <ShieldOff size={10} /> : <Shield size={10} />}
+              {stealth ? "Hidden" : "Visible"}
+            </button>
+          )}
+
+          {/* Click-through toggle */}
+          {isElectron && (
+            <button
+              onClick={() => window.copilot?.toggleClickThrough?.()}
+              title="Toggle click-through"
+              style={{
+                WebkitAppRegion: "no-drag",
+                background: clickThrough ? "#1a2a3a" : "#2a2a2a",
+                color: clickThrough ? "#60a5fa" : "#888",
+                border: "1px solid #3a3a3a",
+                borderRadius: 4, padding: "2px 6px", fontSize: 10, cursor: "pointer", display: "flex", alignItems: "center", gap: 3,
+              }}
+            >
+              <MousePointer size={10} />
+              {clickThrough ? "Ghost" : "Solid"}
+            </button>
+          )}
+
+          {/* Opacity */}
+          <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10, color: "#666", WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+            <span>Opacity</span>
+            <input type="range" min={0} max={100} value={opacity}
+              onChange={e => setOpacity(Number(e.target.value))}
+              style={{ width: 50, accentColor: "#60a5fa" }}
             />
-            <span className="text-xs font-medium text-[#aaa] uppercase tracking-wide">
-              {listening ? "Recording" : "Stopped"}
-            </span>
-            <span className="text-[10px] text-[#666] font-medium">
-              {online ? "Online" : "Offline"} {IS_PUBLIC_BUILD && "(BYOK Mode)"}
-            </span>
-          </div>
-          <div
-            className="flex items-center gap-1.5"
-            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-          >
-            {IS_PUBLIC_BUILD && (
-              <button
-                onClick={() => setShowSettings(!showSettings)}
-                title="Settings"
-                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-medium border transition ${
-                  showSettings ? "bg-[#333] text-[#fff] border-[#555]" : "bg-[#2a2a2a] text-[#888] border-[#3a3a3a] hover:bg-[#333]"
-                }`}
-              >
-                ⚙️
-              </button>
-            )}
+          </label>
 
-            {isElectron && (
-              <>
-                {/* Stealth toggle */}
-                <button
-                  onClick={() => window.copilot?.toggleStealth?.()}
-                  title={stealth ? "Stealth ON (hidden from recording)" : "Stealth OFF (visible in recording)"}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-medium border transition ${
-                    stealth
-                      ? "bg-[#1a3a2a] text-[#4ade80] border-[#2d5a3d] hover:bg-[#1f4433]"
-                      : "bg-[#3a1f1f] text-[#ff8a8a] border-[#5a2f2f] hover:bg-[#4a2a2a]"
-                  }`}
-                >
-                  {stealth ? <ShieldOff className="h-3 w-3" /> : <Shield className="h-3 w-3" />}
-                  {stealth ? "Hidden" : "Visible"}
-                </button>
-
-                {/* Click-through toggle */}
-                <button
-                  onClick={() => window.copilot?.toggleClickThrough?.()}
-                  title={clickThrough ? "Click-through ON (clicks pass through)" : "Click-through OFF (normal)"}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-medium border transition ${
-                    clickThrough
-                      ? "bg-[#1a2a3a] text-[#60a5fa] border-[#2d3d5a] hover:bg-[#1f3344]"
-                      : "bg-[#2a2a2a] text-[#888] border-[#3a3a3a] hover:bg-[#333]"
-                  }`}
-                >
-                  <MousePointer className="h-3 w-3" />
-                  {clickThrough ? "Ghost" : "Solid"}
-                </button>
-              </>
-            )}
-            <label className="flex items-center gap-2 text-[11px] text-[#888] ml-2 mr-[140px]">
-              <span className="hidden sm:inline">Opacity</span>
-              <input
-                type="range"
-                min="20"
-                max="100"
-                value={opacity}
-                onChange={(e) => setOpacity(Number(e.target.value))}
-                className="w-16 accent-[#60a5fa]"
-              />
-            </label>
+          {/* Window buttons — always shown */}
+          <div style={{ display: "flex", alignItems: "center", gap: 1, marginLeft: 4, borderLeft: "1px solid rgba(255,255,255,0.1)", paddingLeft: 6, WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+            <button onClick={() => window.copilot?.minimize?.()}
+              title="Minimize"
+              style={{ WebkitAppRegion: "no-drag", background: "none", border: "none", color: "#888", cursor: "pointer", padding: 4, borderRadius: 3, display: "flex", alignItems: "center" } as React.CSSProperties}
+              onMouseEnter={e => (e.currentTarget.style.background = "#333")}
+              onMouseLeave={e => (e.currentTarget.style.background = "none")}
+            ><Minimize2 size={12} /></button>
+            <button onClick={() => window.copilot?.maximize?.()}
+              title="Maximize"
+              style={{ WebkitAppRegion: "no-drag", background: "none", border: "none", color: "#888", cursor: "pointer", padding: 4, borderRadius: 3, display: "flex", alignItems: "center" } as React.CSSProperties}
+              onMouseEnter={e => (e.currentTarget.style.background = "#333")}
+              onMouseLeave={e => (e.currentTarget.style.background = "none")}
+            ><Square size={11} /></button>
+            <button onClick={() => window.copilot?.close?.()}
+              title="Close"
+              style={{ WebkitAppRegion: "no-drag", background: "none", border: "none", color: "#888", cursor: "pointer", padding: 4, borderRadius: 3, display: "flex", alignItems: "center" } as React.CSSProperties}
+              onMouseEnter={e => { e.currentTarget.style.background = "#5a1a1a"; e.currentTarget.style.color = "#ff6b6b"; }}
+              onMouseLeave={e => { e.currentTarget.style.background = "none"; e.currentTarget.style.color = "#888"; }}
+            ><X size={12} /></button>
           </div>
         </div>
+      </div>
 
-        {/* Settings Panel */}
-        {showSettings && (
-          <div className="px-4 py-3 bg-[#222] border-b border-white/[0.08]">
-            <div className="text-[11px] text-[#aaa] mb-2 font-medium">Bring Your Own Key (BYOK)</div>
-            <input
-              type="password"
-              placeholder="gsk_..."
-              value={customKey}
-              onChange={(e) => {
-                setCustomKey(e.target.value);
-                localStorage.setItem("groq_api_key", e.target.value);
-              }}
-              className="w-full bg-[#111] border border-[#333] rounded px-3 py-1.5 text-sm text-[#eee] focus:outline-none focus:border-[#555]"
-            />
-            <div className="text-[10px] text-[#666] mt-1.5">
-              Your API key is stored locally in your browser and is only sent to Groq. It never reaches our servers.
-            </div>
+      {/* ── DOMAIN SELECTOR ── */}
+      <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 10px", background: `rgba(24, 24, 24, ${opacity / 100})`, borderBottom: "1px solid rgba(255,255,255,0.06)", flexShrink: 0 }}>
+        <span style={{ fontSize: 10, color: "#999", fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>Role:</span>
+        {([
+          { id: "cybersecurity", label: "🛡️ Cyber", activeColor: "rgba(30,58,138,0.8)", activeBorder: "#3b82f6", activeText: "#93c5fd" },
+          { id: "ai", label: "🤖 AI & ML", activeColor: "rgba(88,28,135,0.8)", activeBorder: "#a855f7", activeText: "#e9d5ff" },
+          { id: "fullstack", label: "💻 Full Stack", activeColor: "rgba(6,95,70,0.8)", activeBorder: "#10b981", activeText: "#a7f3d0" },
+        ] as const).map(({ id, label, activeColor, activeBorder, activeText }) => (
+          <button key={id} onClick={() => changeDomain(id as InterviewDomain)}
+            style={{
+              WebkitAppRegion: "no-drag",
+              background: domain === id ? activeColor : "rgba(34,34,34,0.7)",
+              color: domain === id ? activeText : "#ccc",
+              border: `1px solid ${domain === id ? activeBorder : "#444"}`,
+              borderRadius: 4, padding: "3px 10px", fontSize: 11, cursor: "pointer", fontWeight: 500,
+            } as React.CSSProperties}
+          >{label}</button>
+        ))}
+        <div style={{ flex: 1 }} />
+        <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, color: "#ccc", cursor: "pointer", WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+          <input type="checkbox" checked={systemAudio} onChange={e => setSystemAudio(e.target.checked)} style={{ accentColor: "#60a5fa" }} />
+          Speaker Audio
+        </label>
+      </div>
+
+      {/* ── QUESTION BOX ── */}
+      <div style={{ padding: "8px 10px 4px", flexShrink: 0, background: "transparent" }}>
+        <div style={{ fontSize: 10, color: "#aaa", marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.5 }}>
+          Question — click to edit, Enter to re-scan
+        </div>
+        <textarea
+          value={question}
+          onChange={e => setQuestion(e.target.value)}
+          onKeyDown={handleTextKeyDown}
+          placeholder="Type or paste question here, or use mic below…"
+          rows={2}
+          style={{
+            WebkitAppRegion: "no-drag",
+            width: "100%", boxSizing: "border-box",
+            background: "rgba(30, 30, 30, 0.7)", color: "#fff", border: "1px solid #444",
+            borderRadius: 4, padding: "8px 10px", fontSize: 13, resize: "vertical",
+            outline: "none", fontFamily: "inherit",
+          } as React.CSSProperties}
+        />
+        <button
+          onClick={() => question.trim() && askAI(question)}
+          disabled={!question.trim() || streaming || processing}
+          style={{
+            WebkitAppRegion: "no-drag",
+            marginTop: 4, padding: "5px 12px", background: "rgba(30,58,95,0.9)", color: "#93c5fd",
+            border: "1px solid #3b82f6", borderRadius: 4, fontSize: 12, cursor: "pointer",
+            opacity: (!question.trim() || streaming || processing) ? 0.4 : 1,
+            fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 4,
+          } as React.CSSProperties}
+        >
+          ▶ Scan &amp; Answer
+        </button>
+      </div>
+
+      {/* ── ANSWER ── */}
+      <div style={{ flex: 1, overflowY: "auto", padding: "8px 12px", background: "transparent" }}>
+        {errorMsg && (
+          <div style={{ color: "#fca5a5", fontSize: 12, marginBottom: 8, padding: "6px 10px", background: "rgba(60,20,20,0.8)", border: "1px solid #ef4444", borderRadius: 4 }}>
+            ⚠ {errorMsg}
           </div>
         )}
-
-        {/* Transcript */}
-        <div className="px-4 py-3 border-b border-white/[0.06] bg-[#1e1e1e]">
-          <div className="text-[10px] uppercase tracking-wider text-[#777] mb-1.5 font-medium">
-            Input
+        {(answer || streaming || processing) ? (
+          <div style={{ color: "#fff", fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap", textShadow: "0 1px 2px rgba(0,0,0,0.8)" }}>
+            {answer}
+            {(streaming || processing) && <span style={{ color: "#aaa" }}>▌</span>}
           </div>
-          <div className="text-sm min-h-[1.5rem] text-[#ccc] leading-relaxed">
-            {question && <span>{question}</span>}
-            {processing && (
-              <>
-                {" "}
-                <span className="text-[#777] italic inline-flex items-center gap-1">
-                  <Loader2 className="h-3 w-3 animate-spin" /> Transcribing audio...
-                </span>
-              </>
-            )}
-            {!question && !processing && (
-              <span className="text-[#555]">
-                {listening ? "Recording... speak now, then press Stop." : "Press Start to record your question."}
-              </span>
-            )}
+        ) : (
+          <div style={{ color: "#888", fontSize: 12, textAlign: "center", marginTop: 24, padding: 20, background: "rgba(0,0,0,0.2)", borderRadius: 8 }}>
+            Answer will appear here.<br />
+            <span style={{ color: "#666" }}>Type a question above or press Start Listening.</span>
           </div>
-        </div>
+        )}
+      </div>
 
-        {/* Answer */}
-        <div className="flex-1 overflow-y-auto scrollbar-thin px-4 py-4 min-h-[180px] bg-[#181818]">
-          {!question && !answer && (
-            <div className="text-center text-[#555] text-sm py-10">
-              Answer will appear here.
-            </div>
-          )}
-          {(answer || streaming) && (
-            <div className="rounded-md bg-[#222] border border-white/[0.06] p-4 text-[14px] leading-[1.6] whitespace-pre-wrap text-[#ddd]">
-              {answer ? (
-                toBullets(answer)
-              ) : (
-                <span className="inline-flex items-center gap-2 text-[#888]">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading...
-                </span>
-              )}
-              {streaming && answer && (
-                <span className="inline-block w-1 h-4 bg-[#888] align-middle ml-1" />
-              )}
-              {ready && !streaming && answer && (
-                <div className="mt-3 pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[#777] font-medium">
-                    Ready
-                  </span>
-                  <span className="text-[10px] text-[#666] uppercase tracking-wider">
-                    {cacheHit && <span className="mr-2">Cached</span>}
-                    {latencyMs !== null && <span>{latencyMs}ms</span>}
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
-          {errorMsg && (
-            <div className="mt-3 text-xs text-[#ff8a8a] bg-[#3a1f1f] border border-[#5a2f2f] rounded-md px-3 py-2">
-              {errorMsg}
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div
-          className="border-t border-white/[0.08] px-4 py-3 flex items-center justify-between gap-3 bg-[#1a1a1a]"
-          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+      {/* ── FOOTER ── */}
+      <div style={{ padding: "10px", background: `rgba(26, 26, 26, ${Math.max(opacity / 100, 0.4)})`, borderTop: "1px solid rgba(255,255,255,0.06)", display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+        <span style={{ fontSize: 11, color: "#888", flex: 1, fontWeight: 500 }}>{status}</span>
+        <button
+          onClick={handleToggle}
+          disabled={processing}
+          style={{
+            WebkitAppRegion: "no-drag",
+            padding: "8px 20px",
+            background: listening ? "rgba(139,34,34,0.9)" : "rgba(34,139,34,0.9)",
+            color: "#fff",
+            border: `1px solid ${listening ? "#ef4444" : "#22c55e"}`,
+            borderRadius: 4, fontSize: 13, fontWeight: 600, cursor: "pointer",
+            display: "flex", alignItems: "center", gap: 6,
+            opacity: processing ? 0.5 : 1,
+            boxShadow: "0 2px 8px rgba(0,0,0,0.3)"
+          } as React.CSSProperties}
         >
-          <div className="text-[11px] text-[#666] leading-snug">
-            {supported ? (
-              <>Start to record. Stop to get answer.</>
-            ) : (
-              <>Speech recognition not supported. Use Chrome.</>
-            )}
-            {isElectron && (
-              <div className="mt-0.5 text-[#555]">
-                Use header buttons or: Ctrl+Alt+S · H · I
-              </div>
-            )}
-          </div>
-          <button
-            disabled={!supported}
-            onClick={listening ? stop : start}
-            className={`inline-flex items-center gap-2 rounded px-3 py-1.5 text-[13px] font-medium border transition disabled:opacity-40 disabled:cursor-not-allowed ${
-              listening
-                ? "bg-[#c0392b] hover:bg-[#e74c3c] text-white border-[#a93226]"
-                : "bg-[#333] hover:bg-[#444] text-[#ddd] border-[#444]"
-            }`}
-          >
-            {listening ? (
-              <>
-                <MicOff className="h-3.5 w-3.5" /> Stop
-              </>
-            ) : (
-              <>
-                <Mic className="h-3.5 w-3.5" /> Start
-              </>
-            )}
-          </button>
-        </div>
+          {listening ? <><MicOff size={16} /> Stop</> : <><Mic size={16} /> Start Listening</>}
+        </button>
       </div>
     </div>
   );

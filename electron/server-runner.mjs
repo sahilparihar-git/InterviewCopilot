@@ -29,7 +29,7 @@ try {
   console.log("[runner] Failed to load .env:", e.message);
 }
 
-const publicDir = path.join(__dirname, "..", ".output", "public");
+const publicDir = path.join(__dirname, "..", ".output-public");
 const serverPath = path.join(__dirname, "..", ".output", "server", "index.mjs");
 
 const MIME = {

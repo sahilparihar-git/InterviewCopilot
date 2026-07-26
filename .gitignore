@@ -37,4 +37,6 @@ dist-ssr
 
 # Electron release builds (too large for git, distributed via GitHub Releases)
 electron-release/
-
+.output-public/
+original_overlay*.txt
+test-api.mjs

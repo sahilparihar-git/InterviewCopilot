@@ -88,7 +88,7 @@ async function createWindow() {
       : path.join(__dirname, "..", "icon.ico"),
     transparent: true,
     backgroundColor: "#00000000",
-    hasShadow: true,
+    hasShadow: false,
     resizable: true,
     minWidth: 380,
     minHeight: 300,

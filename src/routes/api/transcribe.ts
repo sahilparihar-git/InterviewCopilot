@@ -55,7 +55,14 @@ export const Route = createFileRoute("/api/transcribe")({
           if (!response.ok) {
             const errText = await response.text();
             console.error("Groq Whisper API error:", errText);
-            return new Response("Failed to transcribe audio", { status: response.status });
+            let msg = "Failed to transcribe audio";
+            try {
+              const parsed = JSON.parse(errText);
+              if (parsed?.error?.message) msg = `Transcribe error: ${parsed.error.message}`;
+            } catch {
+              if (errText) msg = errText;
+            }
+            return new Response(msg, { status: response.status });
           }
 
           const data = await response.json();

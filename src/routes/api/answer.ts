@@ -95,29 +95,89 @@ export const Route = createFileRoute("/api/answer")({
           headers: { Authorization: `Bearer ${key}` },
         });
 
+        const groqModel = process.env.GROQ_MODEL || "qwen/qwen3.8-27b";
         const activeSystemPrompt = `${SYSTEM_PROMPT}\n\nTarget Domain: General Software Engineering, Web Development (Frontend/Backend), Cybersecurity, and Artificial Intelligence (ML/Data Science). Focus on clear, accurate answers for any of these domains without needing to switch.`;
 
         try {
           const result = streamText({
-            model: groq("llama-3.1-8b-instant"),
+            model: groq(groqModel),
             system: activeSystemPrompt,
             prompt: question,
           });
 
-          // Tee the stream: serve to client + buffer for cache
-          let buf = "";
-          const [a, b] = result.textStream.tee();
-          (async () => {
-            const reader = b.getReader();
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              buf += value;
-            }
-            if (buf.trim()) cacheSet(ck, buf);
-          })();
+          const reader = result.fullStream.getReader();
+          const encoder = new TextEncoder();
 
-          return new Response(a.pipeThrough(new TextEncoderStream()), {
+          // Wait for the first text chunk or upstream error before committing HTTP 200.
+          // AI SDK v6 suppresses upstream HTTP failures from textStream and emits an
+          // `error` part on fullStream instead, which otherwise produced empty 200 responses.
+          let firstChunk = "";
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+              return new Response("AI returned an empty response.", {
+                status: 502,
+                headers: { "x-cache": "MISS" },
+              });
+            }
+            if (value.type === "error") {
+              const err: any = value.error;
+              const status =
+                typeof err?.statusCode === "number" && err.statusCode >= 400
+                  ? err.statusCode
+                  : 502;
+              const msg = err?.data?.error?.message || err?.message || "Upstream AI error";
+              return new Response(`AI error: ${msg}`, {
+                status,
+                headers: { "x-cache": "MISS" },
+              });
+            }
+            if (value.type === "text-delta" && value.text) {
+              firstChunk = value.text;
+              break;
+            }
+          }
+
+          let buf = firstChunk;
+          let streamErrored = false;
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(encoder.encode(firstChunk));
+            },
+            async pull(controller) {
+              try {
+                while (true) {
+                  const { done, value } = await reader.read();
+                  if (done) {
+                    if (!streamErrored && buf.trim()) cacheSet(ck, buf);
+                    controller.close();
+                    return;
+                  }
+                  if (value.type === "error") {
+                    streamErrored = true;
+                    const err: any = value.error;
+                    const msg = err?.data?.error?.message || err?.message || "Upstream AI error";
+                    controller.enqueue(encoder.encode(`\n\n[AI error: ${msg}]`));
+                    controller.close();
+                    return;
+                  }
+                  if (value.type === "text-delta" && value.text) {
+                    buf += value.text;
+                    controller.enqueue(encoder.encode(value.text));
+                    return;
+                  }
+                }
+              } catch (err: any) {
+                streamErrored = true;
+                controller.error(err);
+              }
+            },
+            cancel() {
+              reader.cancel().catch(() => {});
+            },
+          });
+
+          return new Response(stream, {
             status: 200,
             headers: {
               "content-type": "text/plain; charset=utf-8",
